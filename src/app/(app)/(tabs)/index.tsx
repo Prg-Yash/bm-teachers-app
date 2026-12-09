@@ -68,9 +68,27 @@ export default function TeacherHomeScreen() {
                 {activeBrand?.facultyType || activeBrand?.role || "FACULTY"}
               </Text>
             </View>
-            {data?.activeCycle ? (
+            {(data?.activeCycles?.length ?? 0) > 0 ? (
+              <View style={styles.cyclePillsWrap}>
+                {data!.activeCycles!.map((c) => (
+                  <View key={c.id} style={styles.cycleMiniPill}>
+                    <Text
+                      style={[
+                        styles.heroYear,
+                        { color: theme.onBrandPrimary },
+                      ]}
+                    >
+                      {c.standardNames && c.standardNames.length > 0
+                        ? `Std ${c.standardNames.join("/")}: `
+                        : ""}
+                      {c.name} · Wk {c.weekNo}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            ) : data?.activeCycle ? (
               <Text style={[styles.heroYear, { color: theme.onBrandPrimary }]}>
-                {data.activeCycle.name} • Wk {data.activeCycle.weekNo}
+                {data.activeCycle.name} · Wk {data.activeCycle.weekNo}
               </Text>
             ) : null}
           </View>
@@ -369,7 +387,20 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   heroBadgeText: { fontSize: 10, fontWeight: "800" },
-  heroYear: { fontSize: 12, fontWeight: "700" },
+  heroYear: { fontSize: 11, fontWeight: "700" },
+  cyclePillsWrap: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "flex-end",
+    gap: 5,
+    flex: 1,
+  },
+  cycleMiniPill: {
+    backgroundColor: "rgba(255,255,255,0.18)",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
   heroName: { fontSize: 22, fontWeight: "800", marginTop: 4 },
   heroSub: { fontSize: 13, fontWeight: "600" },
   alertCard: {

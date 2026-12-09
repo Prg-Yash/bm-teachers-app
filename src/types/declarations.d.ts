@@ -40,6 +40,7 @@ declare module "lucide-react-native" {
   export const RefreshCw: LucideIcon;
   export const Search: LucideIcon;
   export const ShieldCheck: LucideIcon;
+  export const SlidersHorizontal: LucideIcon;
   export const Sparkles: LucideIcon;
   export const User: LucideIcon;
   export const Users: LucideIcon;

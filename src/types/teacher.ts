@@ -12,7 +12,7 @@ export interface TeacherBrandSummary {
   isAdminLike: boolean;
   allowedBranches: Array<{ id: string; name: string }>;
   assignedStandards: Array<{ id: string; name: string }>;
-  assignedBatches: Array<{ id: string; name: string }>;
+  assignedBatches: Array<{ id: string; name: string; standardIds?: string[] }>;
   inchargeBatches: Array<{ id: string; name: string }>;
   academicYears: Array<{ id: string; name: string; status: string }>;
 }
@@ -38,6 +38,8 @@ export interface TeacherActiveCycle {
   weekNo: number;
   startDate: string;
   endDate: string;
+  standardIds?: string[];
+  standardNames?: string[];
 }
 
 export interface ClassPadDaySession {
@@ -84,6 +86,7 @@ export interface ClassPadDayTest {
 export interface TeacherDashboardResponse {
   today: string;
   activeCycle: TeacherActiveCycle | null;
+  activeCycles?: TeacherActiveCycle[];
   todaySessions: ClassPadDaySession[];
   todayTests: ClassPadDayTest[];
   copySources: Array<{
@@ -135,6 +138,7 @@ export interface TeacherTimetableResponse {
   fromDate: string;
   toDate: string;
   activeCycle: TeacherActiveCycle | null;
+  activeCycles?: TeacherActiveCycle[];
   sessions: TeacherTimetableSession[];
   holidays: Array<{
     id: string;
