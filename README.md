@@ -1,56 +1,280 @@
-# Welcome to your Expo app 👋
+# ERP System — Teacher & Faculty Mobile Application (`bm-teachers-app`)
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+> **Companion Faculty & Class Incharge Portal** for **BrilliantMinds ERP** (`https://erp.brilliantminds.co.in`).  
+> Built with Expo SDK 58 (`expo-router`), sharing the Next.js `/api/teacher/v1/*` backend inside `brilliantminds-erp`.
 
-## Get started
+This document defines the complete architecture, authentication model, multi-brand & multi-batch scoping, Class Incharge privileges, mobile UX/UI plan, push notification triggers, and phased roadmap for the Teacher Mobile App.
 
-1. Install dependencies
+---
 
-   ```bash
-   npm install
-   ```
+## Table of Contents
 
-2. Start the app
+1. [System Analysis: How Teachers Already Work in `brilliantminds-erp`](#1-system-analysis-how-teachers-already-work-in-brilliantminds-erp)
+2. [Authentication Strategy: Email / Phone + Password](#2-authentication-strategy-email--phone--password)
+3. [Multi-Brand Switching & Dynamic Brand Theming](#3-multi-brand-switching--dynamic-brand-theming)
+4. [Multi-Batch, Multi-Standard & Subject Scoping UX](#4-multi-batch-multi-standard--subject-scoping-ux)
+5. [Class Incharge (`inchargeBatchIds`) Additional Capabilities](#5-class-incharge-inchargebatchids-additional-capabilities)
+6. [Complete Feature Modules & ERP Service Mapping](#6-complete-feature-modules--erp-service-mapping)
+7. [Database & Backend API Plan (`/api/teacher/v1/*`)](#7-database--backend-api-plan-apiteacherv1)
+8. [Push Notifications & In-App Alerts for Teachers](#8-push-notifications--in-app-alerts-for-teachers)
+9. [Next-Level Mobile UX & Navigation Structure](#9-next-level-mobile-ux--navigation-structure)
+10. [Phased Implementation Roadmap](#10-phased-implementation-roadmap)
 
-   ```bash
-   npx expo start
-   ```
+---
 
-In the output, you'll find options to open the app in a
+## 1. System Analysis: How Teachers Already Work in `brilliantminds-erp`
 
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
+Unlike students/parents, **teachers already have full identity, scoping, and academic workflows** in `brilliantminds-erp`:
 
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
+| Layer | Existing ERP Implementation | Impact on Teacher Mobile App |
+| :--- | :--- | :--- |
+| **Auth & Accounts** | `User` + `Account` (`providerId: "credential"`) created by `createStaffCredentials` (`lib/teachers/master-service/teacher-credentials.service.ts`) using `better-auth/crypto` (`hashPassword`). | Teachers **already have email + password credentials** in PostgreSQL! No new credential system needs to be invented. |
+| **Brand & Branch Links** | `BrandMember` (`role`: `FACULTY` / `ADMIN` / `MANAGER` / `MEMBER`) + `BrandMemberBranchAccess` (`branchIds`). | One `User` (one email) can belong to **multiple `Brand`s**, each with its own `Teacher` record, branches, and permissions. |
+| **Granular Academic Scope** | `getActorAcademicScope(userId, brandId)` (`lib/permissions/teacher-scope.service.ts`) resolves `teacherId`, `facultyType` (`FIXED` / `VISITING`), `visitingEndDate` (`visitingExpired`), `allowedBranchIds`, `allowedBoardIds`, `allowedStandardIds`, `allowedSubjectIds`, `allowedBatchIds`, and **`inchargeBatchIds`** (`BatchCohort.classInchargeId`). | The mobile API simply calls `getActorAcademicScope(userId, brandId)` and passes `scope` into existing ERP services! |
+| **Daily Academic Services** | `lib/academics/class-pad.service.ts`, `timetable.service.ts`, `exams.service.ts`, `homework.service.ts`, `report-cards.service.ts`, `cycle-lock.service.ts`. | All business rules—including **48-hour Class Pad auto-lock** (`evaluateClassPadLock`), **Cycle Lock** (`assertCycleUnlocked`), **TopicProgress auto-sync**, and **Student/Parent push triggers**—already run in these services. |
 
-## Get a fresh project
+---
 
-When you're ready, run:
+## 2. Authentication Strategy: Email / Phone + Password
 
-```bash
-npm run reset-project
+### 2.1 How Unified Email-or-Phone + Password Works
+
+In the ERP:
+- `User.email` is unique and linked to `Account.password` (hashed via `better-auth/crypto`).
+- `Teacher` stores `email`, `phone`, `mobileNo`, and `altMobileNo`.
+- A teacher working across 2 brands has **1 `User` row** and **2 `Teacher` rows** (one per brand).
+
+**Recommended Login Flow (`POST /api/teacher/v1/auth/login`)**:
+
+1. **Single Input (`Email or Mobile Number`) + `Password`**:
+   - **If input contains `@`**: Look up `User` by normalized `email` directly.
+   - **If input is a 10+ digit phone number**:
+     - Normalize with `normalizeIndianWhatsAppPhone` (`lib/whatsapp/phone.ts`).
+     - Match against `Teacher.mobileNo` or `Teacher.phone` (exact normalized match) where `Teacher.status !== "INACTIVE"` and `brandMember.userId` is linked.
+     - If multiple `Teacher` rows across brands match that phone, resolve their `User` account(s) (and fail gracefully if a phone is ambiguous across two different `User`s, prompting Email login).
+2. **Password Verification**:
+   - Verify against `Account.password` (`providerId: "credential"`) using `verifyPassword` from `better-auth/crypto` — **100% compatible with passwords generated by `createStaffCredentials` in the ERP web app!**
+3. **Token Issuance**:
+   - Issue short-lived **HS256 Access Token (15 min)** + **30-day Refresh Token** (stored in `expo-secure-store`, identical to the Student app's token architecture).
+4. **Forgot / Change Password**:
+   - **Change Password**: `POST /api/teacher/v1/auth/change-password` updates `Account.password` via `hashPassword` from `better-auth/crypto` (works for both web ERP and mobile!).
+   - **Forgot Password**: Trigger Better Auth's existing `sendResetPasswordEmail` flow or OTP reset to the teacher's verified email.
+
+---
+
+## 3. Multi-Brand Switching & Dynamic Brand Theming
+
+1. **Bootstrap (`GET /api/teacher/v1/me`)**:
+   - Queries all `BrandMember` records for `userId` where `brand.status === "ACTIVE"`.
+   - For each brand, resolves `getActorAcademicScope(userId, brand.id)` and returns:
+     - `brand`: `{ id, name, code, logoUrl, primaryColor }`
+     - `role`, `teacherId`, `teacherName`, `facultyType`, `visitingEndDate`, `visitingExpired`
+     - `allowedBranches[]` (`{ id, name }`)
+     - `assignedStandards[]`, `assignedBatches[]`, `inchargeBatches[]`
+     - `academicYears[]` (with active year pre-selected)
+2. **Brand Switcher Sheet**:
+   - Top header displays the active Brand's **logo**, **name**, **current branch/year**, and a **Brand Switcher pill** (when the teacher belongs to 2+ brands).
+   - Switching brand:
+     - Immediately swaps the **Brand Theme** (`brand.primaryColor`, soft tints, WCAG-safe `onBrandPrimary` text).
+     - Marks visiting-expired brands clearly with a *"Visiting Contract Expired"* badge and read-only lock if `visitingExpired === true`.
+     - Isolates all TanStack Query keys by `["teacher", userId, brandId, academicYearId, ...]`.
+
+---
+
+## 4. Multi-Batch, Multi-Standard & Subject Scoping UX
+
+Teachers frequently teach **multiple standards** (e.g., Std 8, 9, 10), **multiple batches** (Morning A, Evening B, Combined), and **multiple branches**. Poor UI turns this into clutter; here is how we keep it crystal clear:
+
+1. **Context Chips on Every Card**:
+   - Every Lecture Card and Test Card displays clean, scannable chips:
+     - **Standard + Batch**: `Std 9 • Batch A, Batch B`
+     - **Branch & Room**: `Thane West • Room 204`
+     - **Mode Badge**: `COMBINED`, `REMEDIAL`, `EXTRA`, `SUBSTITUTE` (when applicable)
+2. **Smart Filter Bar (Consistent Across Timetable, Class Pad & Tests)**:
+   - **Quick Scope Pills**: `All My Classes` | `By Standard` | `By Batch` | `Class Incharge` (if applicable)
+   - **Standard & Batch Dropdown / Pills**: Dynamically populated from the teacher's `assignedStandards` and `assignedBatches` in the active brand.
+   - **Calendar Date Picker** (with event dots on lecture/test dates!) + **Search Bar**.
+
+---
+
+## 5. Class Incharge (`inchargeBatchIds`) Additional Capabilities
+
+Your ERP already tracks `BatchCohort.classInchargeId` and grants Class Incharges visibility over all sessions of their incharge batch(es) (`canActorAccessClassPadSession` in `class-pad.service.ts`).
+
+### Recommended Extra Privileges for Class Incharges (Badged with an `"Incharge"` Pill)
+
+| Capability | Why Teachers Need It | ERP Backend Support |
+| :--- | :--- | :--- |
+| **1. Full Batch Lecture Oversight** | See & mark Class Pad for **any** lecture in their incharge batch (e.g., if a visiting/absent teacher forgot to mark attendance). | Already supported in `class-pad.service.ts` (`scope.inchargeBatchIds`). |
+| **2. 1-Tap Copy Attendance** | Copy attendance from an earlier lecture on the same day to the next lecture in the same batch in 1 tap. | Already exists: `copyClassPadAttendance` (`POST .../copy-attendance`). |
+| **3. Batch Student Roster & Parent Contact** | View all students in their incharge batch (Roll No, GR No, Attendance %, HW %) with **1-tap Call / WhatsApp Parent** for absent or defaulter follow-ups. | `StudentEnrollment` + `Student` (`fatherPhone`, `motherPhone` already in `ClassPadStudentRowDTO`). |
+| **4. Attendance & Homework Defaulters View** | Instant list of students below 75% attendance or with 3+ incomplete homework logs in their batch. | Aggregated from `StudentSessionRecord`. |
+| **5. PTM / Student Meeting Notes & Report Card Remarks** | View/log `StudentMeeting` notes and enter `disciplineSummary` / `selectedRemarkIds` on `StudentReportCardEntry` for their batch (when permitted). | `StudentMeeting` + `saveStudentReportCardEntry`. |
+
+### What Stays Restricted (Admin / Coordinator Only)
+- Fee collection, discounts, refunds, and financial ledgers.
+- Deleting students, altering fee structures, or editing master timetable routines.
+- Overriding **48-hour locked Class Pads** or **locked Academic Cycles** (`evaluateClassPadLock` / `assertCycleUnlocked`).
+
+---
+
+## 6. Complete Feature Modules & ERP Service Mapping
+
+### Module 1: Today's Command Center (`Home` Tab)
+- **Active Cycle & Week Banner**: e.g. `Unit 1 • Week 3` + Active Brand & Branch indicator.
+- **Action-Oriented Stat Tiles** (RonasIT minimal style):
+  - **Pending Class Pads**: Count of today's/yesterday's lectures still unsubmitted (with 48h auto-lock warning!).
+  - **Pending Exam Marks**: Count of assigned published/completed tests awaiting marks entry.
+- **Today's Timeline**: Chronological list of today's lectures & assigned tests with instant **"Mark Attendance"** / **"Enter Marks"** CTAs.
+- **Quick Copy Attendance**: If the teacher or incharge has back-to-back lectures in the same batch, offer 1-tap attendance copy.
+
+### Module 2: Timetable & Schedule (`Timetable` Tab)
+- **7-Day Week Strip + Calendar Date Picker** (with dots on days having lectures/tests/holidays).
+- **View Modes**: `Day` | `Week` | `Holidays & School Exams`.
+- **Filters**: Branch, Standard, Batch, Subject.
+- **Indicators**:
+  - `SUBMITTED` (green) vs `PENDING` (amber) vs `LOCKED (48h)` (slate) vs `CANCELLED` (red).
+  - **Substitute Badge**: Clearly highlights *"Covering for [Teacher Name]"* when `substituteForTeacherId` is set.
+  - **Planned Topic & Homework** preview on every card.
+
+### Module 3: Class Pad — Attendance, Homework, Portion & Quiz *(Core Write Flow)*
+Tapping any lecture opens the dedicated **Class Pad Editor**:
+1. **Quick Actions**: `Mark All Present` | `Copy From Earlier Lecture` (`getClassPadCopySources` + `copyClassPadAttendance`).
+2. **Student List** (sorted by Roll No via `compareByRollNo`, searchable by name/GR/Roll):
+   - 1-tap attendance toggle pill: `PRESENT` (default) -> `ABSENT` -> `LATE` -> `SICK_LEAVE` -> `EXEMPT`.
+   - Optional `absentReason` when `ABSENT` / `SICK_LEAVE`.
+   - Per-student Homework toggle (`COMPLETE` / `INCOMPLETE` / `PENDING`) when homework is assigned.
+   - Optional **Daily Quiz Marks** input + **Teacher Remark / Discipline Tag** (using brand's `TeacherRemark` & `Discipline` masters).
+3. **Portion & Homework Tab inside Class Pad**:
+   - Select **Taught Topics & Sub-Topics** (auto-updates `TopicProgress`!).
+   - Set **Portion Status** (`IN_PROGRESS` / `COMPLETED`).
+   - Enter **Homework Title** & **Homework Due Date** (`DatePicker`).
+   - Toggle **Daily Quiz** (`quizTitle`, `quizMaxMarks`).
+4. **Lock Enforcement**:
+   - Clearly shows lock banner if `evaluateClassPadLock` is locked (>48h or manual lock) or `AcademicCycle.isLocked === true`, switching the screen to read-only.
+5. **Auto-Notifies Parents**: Submitting Class Pad automatically triggers the existing `notifyClassPadSaved` hook!
+
+### Module 4: Assigned Tests & Marks Entry (`Tests` Tab)
+- **Filter Tabs**: `All` | `Marks Pending` | `Upcoming` | `Completed`.
+- **Filters**: Exam Category (`Daily Test`, `Cycle Final`, `School Exam`), Standard, Batch, Calendar Date Picker, Search.
+- **Test Detail & Marks Entry Screen** (reuses `getExamDetail` & `savePaperMarks`):
+  - Shows Exam Name, Subject, Date/Time, Max Marks, Passing Marks, Topic Syllabus, and `Published` status.
+  - **Fast Marks Entry List**: Each student row shows Roll No, Name, Attendance (`PRESENT` / `ABSENT` / `EXEMPT`), `marksObtained` numeric keypad input (validated `<= maxMarks`), `retestMarks` (when `ABSENT`), and `remarks`.
+  - **Save Draft / Save Marks**: Calls `savePaperMarks`, which automatically triggers `notifyExamMarksEntered` for students if the exam is published!
+
+### Module 5: Class Incharge Hub (`Incharge` Tab — shown when `inchargeBatchIds.length > 0`)
+- Batch selector (if incharge of 2+ batches).
+- **Student Roster**: Searchable list with Roll No, GR No, Attendance %, Homework %, and 1-tap **Call / WhatsApp Parent** buttons.
+- **Defaulters Filter**: `All` | `Low Attendance (<75%)` | `Pending Homework`.
+- **Batch PTM / Meetings**: View & log `StudentMeeting` notes for students in the incharge batch.
+
+### Module 6: Teacher Profile, Availability & Notifications (`Profile` Tab)
+- **Teacher Card**: Name, GR No, Specialization, `facultyType` (`FIXED` / `VISITING` + end date), Assigned Branches, Standards & Batches.
+- **My Availability & Leaves**: View `TeacherAvailability` weekly windows and leave dates (and optionally submit leave requests).
+- **Change Password** & **Sign Out**.
+
+---
+
+## 7. Database & Backend API Plan (`/api/teacher/v1/*`)
+
+### 7.1 Minimal Prisma Additions (`brilliantminds-erp/prisma/schema.prisma`)
+- Extend `MobileRefreshToken` & `MobileDeviceToken` (or add `TeacherRefreshToken` / `TeacherDeviceToken` + `TeacherNotification` linked to `User.id`) so Teacher push tokens and refresh sessions stay cleanly separated from Parent/Student `MobileAccount`s!
+
+### 7.2 Backend Guard (`lib/teacher-mobile/guard.ts`)
+- `requireTeacherAuth(request)`: Verifies HS256 Bearer token -> resolves `userId` (`User.id`).
+- `requireTeacherBrandAccess(request, brandId)`: Verifies `userId` has active `BrandMember` in `brandId`, calls `getActorAcademicScope(userId, brandId)`, rejects if `visitingExpired` on write operations (or returns clear message), and passes `scope` + `allowedBranchIds` to existing ERP services.
+
+### 7.3 Endpoints (`/api/teacher/v1/...`)
+- **Auth**:
+  - `POST /api/teacher/v1/auth/login` (Email OR Phone + Password via `better-auth/crypto` `verifyPassword`)
+  - `POST /api/teacher/v1/auth/refresh`
+  - `POST /api/teacher/v1/auth/logout`
+  - `POST /api/teacher/v1/auth/change-password`
+  - `GET /api/teacher/v1/me` (All assigned brands, branches, standards, batches, `inchargeBatches`, active academic year)
+- **Brand-Scoped Teacher Endpoints (`/api/teacher/v1/brands/:brandId/...`)**:
+  - `GET /dashboard?academicYearId=` — Active cycle/week, pending Class Pads count, pending marks count, today's sessions & tests.
+  - `GET /timetable?fromDate=&toDate=&academicYearId=&standardId=&batchId=` — Teacher's (and incharge batch's) sessions & holidays.
+  - `GET /class-pad/day?date=&academicYearId=` — Reuses `listClassPadDayBoard` with `scope`.
+  - `GET /class-pad/:sessionId` — Reuses `getClassPadDetail` (students, topics, remarks, discipline tags, lock info, copy sources).
+  - `PUT /class-pad/:sessionId` — Reuses `saveClassPadLog` (saves attendance, homework, quiz, portion, triggers parent push).
+  - `POST /class-pad/:sessionId/copy-attendance` — Reuses `copyClassPadAttendance`.
+  - `GET /exams?academicYearId=&standardId=&batchId=` — Lists assigned exam schedules & papers (`listExamSchedules` + `getExamDetail`).
+  - `GET /exams/:examId/papers/:paperId/marks` — Loads eligible students + existing marks.
+  - `PUT /exams/:examId/papers/:paperId/marks` — Reuses `savePaperMarks` (validates & saves marks, triggers parent push).
+  - `GET /incharge/students?batchId=&academicYearId=` — Roster + attendance/HW stats + parent contact for `inchargeBatchIds`.
+  - `POST /incharge/meetings` — Log `StudentMeeting` for an incharge batch student.
+  - `GET /profile` & `GET /availability` — Teacher master profile + `TeacherAvailability`.
+- **Devices & Notifications**:
+  - `POST /api/teacher/v1/devices/register`
+  - `GET /api/teacher/v1/notifications` & `PATCH /api/teacher/v1/notifications/:id/read`
+
+---
+
+## 8. Push Notifications & In-App Alerts for Teachers
+
+| Trigger | When It Fires | Notification Example |
+| :--- | :--- | :--- |
+| **New / Substitute Lecture Assigned** | `createTimetableSession` or `assignSubstitute` | *"Substitute Lecture: Std 9 Batch A Physics at 04:00 PM today (Room 204)."* |
+| **Timetable Cancelled / Rescheduled** | `executeSessionAction` / `updateTimetableSession` | *"Std 10 Maths (05:30 PM) has been cancelled."* |
+| **48-Hour Class Pad Lock Warning (Cron)** | Daily evening / morning cron for unsubmitted sessions >24h old | *"Reminder: 2 lectures from yesterday are pending Class Pad submission (locks in 18h)."* |
+| **Exam / Test Assigned** | `createExamSchedule` / `upsertExamPaper` with `teacherIds` | *"Assigned Test: Std 9 Unit Test 2 (Science) on 15 Dec."* |
+| **Marks Entry Reminder (Cron)** | Daily cron for past `ExamPaper`s with missing marks | *"Marks pending for Std 10 Physics Test (held 12 Dec)."* |
+
+---
+
+## 9. Next-Level Mobile UX & Navigation Structure
+
+Follow the same **RonasIT / BizLink** minimal high-contrast design system + **Dynamic Brand Theme Engine** from the Student app so both apps feel like one unified suite:
+
+```text
+bm-teachers-app/src/
+├── app/
+│   ├── _layout.tsx                # QueryClient, TeacherAuthProvider, BrandThemeProvider, AppPreloader
+│   ├── (auth)/
+│   │   └── login.tsx              # Email or Phone + Password login
+│   └── (app)/
+│       ├── (tabs)/
+│       │   ├── index.tsx          # Command Center (Pending Class Pads, Today's Timeline, Tests)
+│       │   ├── timetable.tsx      # Week/Day Schedule + Filters + Calendar Picker
+│       │   ├── tests.tsx          # Assigned Tests & Marks Entry Queue
+│       │   ├── incharge.tsx       # Class Incharge Hub (hidden if inchargeBatchIds is empty)
+│       │   └── profile.tsx        # Brand Switcher, Availability, Change Password, Sign Out
+│       ├── class-pad/[sessionId].tsx  # Full-screen Attendance, HW, Portion & Quiz Editor
+│       ├── marks/[paperId].tsx        # Full-screen Fast Marks Entry Sheet
+│       └── notifications.tsx          # Teacher Notification Inbox
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+### Key UX Details That Make Teachers Love the App
+- **Fast 1-Tap Attendance**: Default everyone to `PRESENT` (or copy from previous lecture), so teachers only tap the 2–3 absent students and hit **Submit Class Pad** in under 20 seconds.
+- **Sticky Submit Bar** at the bottom of Class Pad & Marks Entry showing live counts (`28 Present • 2 Absent`).
+- **Clear Lock Indicators**: Countdown chip (`Locks in 14h`) before 48h expires so teachers never get locked out unexpectedly.
+- **Floating Dark Pill Tab Bar** + **Brand Switcher Sheet** in the header.
 
-### Other setup steps
+---
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+## 10. Phased Implementation Roadmap
 
-## Learn more
+### Phase 1 — Backend Foundation & Teacher Auth (`brilliantminds-erp`)
+- [ ] Add `TeacherDeviceToken`, `TeacherRefreshToken`, `TeacherNotification`, `TeacherNotificationRecipient` to `prisma/schema.prisma`.
+- [ ] Build `lib/teacher-mobile/auth.service.ts` (Email or Phone + Password using `better-auth/crypto` `verifyPassword`, HS256 JWT + refresh rotation) & `guard.ts` (`requireTeacherBrandAccess` wrapping `getActorAcademicScope`).
+- [ ] Build `/api/teacher/v1/auth/*` and `/api/teacher/v1/me`.
 
-To learn more about developing your project with Expo, look at the following resources:
+### Phase 2 — Teacher Academic APIs (`brilliantminds-erp`)
+- [ ] Build `/dashboard`, `/timetable`, `/class-pad/day`, `/class-pad/[sessionId]` (GET/PUT), `/class-pad/[sessionId]/copy-attendance`.
+- [ ] Build `/exams`, `/exams/[examId]/papers/[paperId]/marks` (GET/PUT).
+- [ ] Build `/incharge/students`, `/incharge/meetings`, `/profile`, `/availability`.
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+### Phase 3 — Mobile App Core (`bm-teachers-app`)
+- [ ] Install Expo dependencies (`expo-secure-store`, `@tanstack/react-query`, `zustand`, `@react-native-async-storage/async-storage`, `lucide-react-native`, `react-native-svg`, `expo-notifications`).
+- [ ] Build `BrandThemeProvider`, `AppPreloader`, `FloatingTabBar`, `BrandHeader` + **Multi-Brand Switcher** + **Academic Year Switcher**.
+- [ ] Build Login screen (`Email or Phone + Password`) & Command Center Dashboard.
 
-## Join the community
+### Phase 4 — Core Teacher Workflows (`bm-teachers-app`)
+- [ ] Build Timetable screen (Week/Day + Calendar Date Picker + Standard/Batch/Subject filters).
+- [ ] Build **Class Pad Editor** (`class-pad/[sessionId].tsx`) with 1-tap attendance, copy attendance, homework, daily quiz, topic/sub-topic progress, and 48h lock awareness.
+- [ ] Build **Tests & Marks Entry** (`tests.tsx` + `marks/[paperId].tsx`).
 
-Join our community of developers creating universal apps.
-
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+### Phase 5 — Class Incharge Hub & Push Notifications (`brilliantminds-erp` + `bm-teachers-app`)
+- [ ] Build **Class Incharge Hub** (student roster, defaulters filter, 1-tap parent call/WhatsApp, PTM notes).
+- [ ] Wire teacher push notifications (new/substitute lecture, timetable changes, assigned tests, 48h Class Pad lock reminder cron, pending marks cron).
+- [ ] Configure `app.json` + `eas.json` for standalone APK/iOS builds.
