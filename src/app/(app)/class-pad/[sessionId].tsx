@@ -55,6 +55,13 @@ const HW_OPTIONS: Array<{ code: HomeworkCode; label: string }> = [
   { code: "NA", label: "N/A" },
 ];
 
+const ABSENT_REASON_PRESETS = [
+  "Sick / Unwell",
+  "Family Event",
+  "Out of Station",
+  "Uninformed",
+];
+
 type TabMode = "STUDENTS" | "LESSON";
 
 export default function ClassPadEditorScreen() {
@@ -77,6 +84,9 @@ export default function ClassPadEditorScreen() {
   const [tab, setTab] = useState<TabMode>("STUDENTS");
   const [search, setSearch] = useState("");
   const [copyModalOpen, setCopyModalOpen] = useState(false);
+  const [expandedRemarks, setExpandedRemarks] = useState<Record<string, boolean>>(
+    {},
+  );
 
   const [portionStatus, setPortionStatus] = useState<
     "NOT_STARTED" | "IN_PROGRESS" | "COMPLETED"
@@ -577,6 +587,11 @@ export default function ClassPadEditorScreen() {
                               onPress={() =>
                                 updateStudent(st.enrollmentId, {
                                   attendanceStatus: opt.code,
+                                  absentReason:
+                                    opt.code === "ABSENT" ||
+                                    opt.code === "SICK_LEAVE"
+                                      ? st.absentReason
+                                      : null,
                                 })
                               }
                               style={[
@@ -651,6 +666,185 @@ export default function ClassPadEditorScreen() {
                           );
                         })}
                       </View>
+
+                      {/* Absent Reason Field (shown when Absent / Sick Leave) */}
+                      {(st.attendanceStatus === "ABSENT" ||
+                        st.attendanceStatus === "SICK_LEAVE") ? (
+                        <View
+                          style={[
+                            styles.absentReasonBox,
+                            {
+                              backgroundColor: theme.dangerBg,
+                              borderColor: "rgba(220, 38, 38, 0.22)",
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.absentReasonLabel,
+                              { color: theme.dangerText },
+                            ]}
+                          >
+                            Absent Reason
+                          </Text>
+                          <ScrollView
+                            horizontal
+                            showsHorizontalScrollIndicator={false}
+                            contentContainerStyle={styles.presetRow}
+                          >
+                            {ABSENT_REASON_PRESETS.map((preset) => {
+                              const selected = st.absentReason === preset;
+                              return (
+                                <Pressable
+                                  key={preset}
+                                  disabled={isReadOnly}
+                                  onPress={() =>
+                                    updateStudent(st.enrollmentId, {
+                                      absentReason: selected ? null : preset,
+                                    })
+                                  }
+                                  style={[
+                                    styles.presetChip,
+                                    {
+                                      backgroundColor: selected
+                                        ? theme.dangerText
+                                        : theme.surface,
+                                      borderColor: "rgba(220, 38, 38, 0.25)",
+                                    },
+                                  ]}
+                                >
+                                  <Text
+                                    style={[
+                                      styles.presetChipText,
+                                      {
+                                        color: selected
+                                          ? "#FFFFFF"
+                                          : theme.dangerText,
+                                      },
+                                    ]}
+                                  >
+                                    {preset}
+                                  </Text>
+                                </Pressable>
+                              );
+                            })}
+                          </ScrollView>
+                          <TextInput
+                            editable={!isReadOnly}
+                            value={st.absentReason ?? ""}
+                            onChangeText={(txt) =>
+                              updateStudent(st.enrollmentId, {
+                                absentReason: txt.trim() ? txt : null,
+                              })
+                            }
+                            placeholder="Enter absent reason (optional)..."
+                            placeholderTextColor={theme.textMuted}
+                            style={[
+                              styles.absentInput,
+                              {
+                                backgroundColor: theme.surface,
+                                color: theme.text,
+                                borderColor: "rgba(220, 38, 38, 0.25)",
+                              },
+                            ]}
+                          />
+                        </View>
+                      ) : null}
+
+                      {/* Optional Remark & Discipline Toggle */}
+                      <View style={styles.remarkToggleRow}>
+                        <Pressable
+                          onPress={() =>
+                            setExpandedRemarks((prev) => ({
+                              ...prev,
+                              [st.enrollmentId]: !prev[st.enrollmentId],
+                            }))
+                          }
+                          hitSlop={6}
+                        >
+                          <Text
+                            style={[
+                              styles.remarkToggleText,
+                              { color: theme.brandDeep },
+                            ]}
+                          >
+                            {expandedRemarks[st.enrollmentId]
+                              ? "Hide Remark"
+                              : st.teacherRemark || st.disciplineTag
+                                ? "Edit Remark / Tag"
+                                : "+ Add Remark / Tag"}
+                          </Text>
+                        </Pressable>
+                      </View>
+
+                      {expandedRemarks[st.enrollmentId] ? (
+                        <View style={styles.remarkEditor}>
+                          {data.disciplineOptions.length > 0 ? (
+                            <ScrollView
+                              horizontal
+                              showsHorizontalScrollIndicator={false}
+                              contentContainerStyle={styles.presetRow}
+                            >
+                              {data.disciplineOptions.map((tag) => {
+                                const selected = st.disciplineTag === tag;
+                                return (
+                                  <Pressable
+                                    key={tag}
+                                    disabled={isReadOnly}
+                                    onPress={() =>
+                                      updateStudent(st.enrollmentId, {
+                                        disciplineTag: selected ? null : tag,
+                                      })
+                                    }
+                                    style={[
+                                      styles.presetChip,
+                                      {
+                                        backgroundColor: selected
+                                          ? theme.brandPrimary
+                                          : theme.canvas,
+                                        borderColor: theme.brandBorder,
+                                      },
+                                    ]}
+                                  >
+                                    <Text
+                                      style={[
+                                        styles.presetChipText,
+                                        {
+                                          color: selected
+                                            ? theme.onBrandPrimary
+                                            : theme.textSecondary,
+                                        },
+                                      ]}
+                                    >
+                                      {tag}
+                                    </Text>
+                                  </Pressable>
+                                );
+                              })}
+                            </ScrollView>
+                          ) : null}
+
+                          <TextInput
+                            editable={!isReadOnly}
+                            value={st.teacherRemark ?? ""}
+                            onChangeText={(txt) =>
+                              updateStudent(st.enrollmentId, {
+                                teacherRemark: txt.trim() ? txt : null,
+                              })
+                            }
+                            placeholder="Teacher remark for parent (optional)..."
+                            placeholderTextColor={theme.textMuted}
+                            style={[
+                              styles.absentInput,
+                              {
+                                backgroundColor: theme.canvas,
+                                color: theme.text,
+                                borderColor: theme.brandBorder,
+                              },
+                            ]}
+                          />
+                        </View>
+                      ) : null}
 
                       {hasDailyQuiz ? (
                         <View style={styles.quizRow}>
@@ -948,13 +1142,28 @@ export default function ClassPadEditorScreen() {
               <SafeAreaView
                 edges={["bottom"]}
                 style={[
-                  styles.footer,
+                  styles.footerWrap,
                   {
                     backgroundColor: theme.surface,
                     borderTopColor: theme.brandBorder,
                   },
                 ]}
               >
+                <View style={styles.footerMeta}>
+                  <Text
+                    style={[styles.footerMetaText, { color: theme.textSecondary }]}
+                  >
+                    Live Count:{" "}
+                    <Text style={{ color: theme.successText, fontWeight: "800" }}>
+                      {counts.present} Present
+                    </Text>{" "}
+                    ·{" "}
+                    <Text style={{ color: theme.dangerText, fontWeight: "800" }}>
+                      {counts.absent} Absent
+                    </Text>
+                  </Text>
+                </View>
+                <View style={styles.footer}>
                 <Pressable
                   disabled={saveMutation.isPending}
                   onPress={() => handleSave(false)}
@@ -990,6 +1199,7 @@ export default function ClassPadEditorScreen() {
                     </Text>
                   )}
                 </Pressable>
+                </View>
               </SafeAreaView>
             ) : null}
           </>
@@ -1257,13 +1467,64 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
   },
+  footerWrap: {
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    paddingBottom: 10,
+    borderTopWidth: 1,
+    gap: 8,
+  },
+  footerMeta: {
+    alignItems: "center",
+  },
+  footerMetaText: {
+    fontSize: 12,
+    fontWeight: "600",
+  },
   footer: {
     flexDirection: "row",
     gap: 10,
-    paddingHorizontal: 16,
-    paddingTop: 10,
-    paddingBottom: 10,
-    borderTopWidth: 1,
+  },
+  absentReasonBox: {
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 10,
+    gap: 8,
+  },
+  absentReasonLabel: {
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  presetRow: {
+    gap: 6,
+  },
+  presetChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  presetChipText: {
+    fontSize: 11.5,
+    fontWeight: "700",
+  },
+  absentInput: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    height: 38,
+    fontSize: 13,
+  },
+  remarkToggleRow: {
+    flexDirection: "row",
+    justifyContent: "flex-end",
+  },
+  remarkToggleText: {
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  remarkEditor: {
+    gap: 8,
   },
   draftBtn: {
     flex: 0.4,
