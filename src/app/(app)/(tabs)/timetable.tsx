@@ -538,6 +538,51 @@ export default function TeacherTimetableScreen() {
                         {s.standardName} · {s.batchNames.join(", ")}
                       </Text>
 
+                      {s.substituteForName || s.isInchargeOnly ? (
+                        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                          {s.substituteForName ? (
+                            <View
+                              style={{
+                                backgroundColor: theme.brandSoft,
+                                paddingHorizontal: 8,
+                                paddingVertical: 3,
+                                borderRadius: 999,
+                              }}
+                            >
+                              <Text
+                                style={{
+                                  fontSize: 10,
+                                  fontWeight: "700",
+                                  color: theme.brandPrimary,
+                                }}
+                              >
+                                Sub for {s.substituteForName}
+                              </Text>
+                            </View>
+                          ) : null}
+                          {s.isInchargeOnly ? (
+                            <View
+                              style={{
+                                backgroundColor: "#EEF2FF",
+                                paddingHorizontal: 8,
+                                paddingVertical: 3,
+                                borderRadius: 999,
+                              }}
+                            >
+                              <Text
+                                style={{
+                                  fontSize: 10,
+                                  fontWeight: "700",
+                                  color: "#4338CA",
+                                }}
+                              >
+                                Incharge View
+                              </Text>
+                            </View>
+                          ) : null}
+                        </View>
+                      ) : null}
+
                       <View style={styles.cardBottom}>
                         <View style={styles.locRow}>
                           <MapPin size={12} color={theme.textMuted} />

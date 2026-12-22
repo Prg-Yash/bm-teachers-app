@@ -4,6 +4,8 @@ import {
   ArrowLeft,
   Award,
   CheckCircle2,
+  Clock,
+  Copy,
   Search,
   X,
 } from "lucide-react-native";
@@ -11,6 +13,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -19,9 +22,13 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useSavePaperMarks, useTeacherExamDetail } from "@/lib/query/hooks";
+import {
+  useCopyExamPaperAttendance,
+  useExamCopyAttendanceSources,
+  useSavePaperMarks,
+  useTeacherExamDetail,
+} from "@/lib/query/hooks";
 import { useTeacherTheme } from "@/lib/theme/BrandThemeProvider";
-import { useTeacherAuthStore } from "@/store/authStore";
 import type { ExamPaperStudentMarkRow } from "@/types/teacher";
 
 const ATT_OPTIONS: Array<{
@@ -33,20 +40,36 @@ const ATT_OPTIONS: Array<{
   { code: "EXEMPT", label: "Exempt" },
 ];
 
+const ABSENT_REASON_PRESETS = [
+  "Not well / Medical",
+  "Out of station",
+  "Family function",
+  "School event",
+  "Uninformed",
+];
+
+const EXEMPT_REASON_PRESETS = [
+  "School Exam",
+  "Approved Leave",
+  "Medical",
+  "Joined Late",
+];
+
 export default function ExamMarksEntryScreen() {
   const { examId } = useLocalSearchParams<{ examId: string }>();
   const theme = useTeacherTheme();
-  const activeBrand = useTeacherAuthStore(
-    (s) => s.brands.find((b) => b.brandId === s.activeBrandId) ?? s.brands[0],
-  );
-  const brandId = activeBrand?.brandId;
 
-  const { data, isLoading, error, refetch } = useTeacherExamDetail(examId ?? "");
+  const { data, isLoading, error, refetch } = useTeacherExamDetail(
+    examId ?? "",
+  );
   const saveMutation = useSavePaperMarks(examId ?? "");
+  const copyMutation = useCopyExamPaperAttendance(examId ?? "");
 
   const papers = data?.exam.papers ?? [];
   const [selectedPaperId, setSelectedPaperId] = useState<string>("");
+  const [batchFilter, setBatchFilter] = useState<string>("ALL");
   const [search, setSearch] = useState("");
+  const [copyModalOpen, setCopyModalOpen] = useState(false);
   const [draftByPaper, setDraftByPaper] = useState<
     Record<string, ExamPaperStudentMarkRow[]>
   >({});
@@ -64,26 +87,44 @@ export default function ExamMarksEntryScreen() {
     [papers, selectedPaperId],
   );
 
+  const copySourcesQuery = useExamCopyAttendanceSources(
+    examId ?? "",
+    activePaper?.id ?? "",
+    copyModalOpen,
+  );
+
   const rows = activePaper ? (draftByPaper[activePaper.id] ?? []) : [];
+
+  const batchOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const r of rows) {
+      if (r.batchId && r.batchName) {
+        map.set(r.batchId, r.batchName);
+      }
+    }
+    return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
+  }, [rows]);
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return rows;
-    return rows.filter((r) =>
-      `${r.fullName} ${r.rollNo ?? ""} ${r.grNo ?? ""}`
+    return rows.filter((r) => {
+      if (batchFilter !== "ALL" && r.batchId !== batchFilter) return false;
+      if (!q) return true;
+      return `${r.fullName} ${r.rollNo ?? ""} ${r.grNo ?? ""}`
         .toLowerCase()
-        .includes(q),
-    );
-  }, [rows, search]);
+        .includes(q);
+    });
+  }, [rows, batchFilter, search]);
 
   const stats = useMemo(() => {
     const present = rows.filter((r) => r.attendanceStatus === "PRESENT").length;
+    const absent = rows.filter((r) => r.attendanceStatus === "ABSENT").length;
     const entered = rows.filter(
       (r) =>
         r.attendanceStatus !== "PRESENT" ||
         (r.marksObtained !== null && !Number.isNaN(r.marksObtained)),
     ).length;
-    return { present, entered, total: rows.length };
+    return { present, absent, entered, total: rows.length };
   }, [rows]);
 
   const updateRow = (
@@ -102,6 +143,31 @@ export default function ExamMarksEntryScreen() {
     });
   };
 
+  const handleCopyAttendance = async (
+    sourceType: "SESSION" | "PAPER",
+    sourceId: string,
+  ) => {
+    if (!activePaper) return;
+    try {
+      const res = await copyMutation.mutateAsync({
+        paperId: activePaper.id,
+        sourceType,
+        sourceId,
+      });
+      setCopyModalOpen(false);
+      await refetch();
+      Alert.alert(
+        "Attendance Copied",
+        `Applied ${res.presentCount} Present · ${res.absentCount} Absent · ${res.exemptCount} Exempt.`,
+      );
+    } catch (err) {
+      Alert.alert(
+        "Copy Failed",
+        err instanceof Error ? err.message : "Could not copy test attendance.",
+      );
+    }
+  };
+
   const handleSave = async () => {
     if (!activePaper) return;
     for (const r of rows) {
@@ -116,6 +182,17 @@ export default function ExamMarksEntryScreen() {
         );
         return;
       }
+      if (
+        r.attendanceStatus === "ABSENT" &&
+        r.retestMarks !== null &&
+        (r.retestMarks < 0 || r.retestMarks > activePaper.maxMarks)
+      ) {
+        Alert.alert(
+          "Invalid Re-test Marks",
+          `${r.fullName}'s re-test marks (${r.retestMarks}) must be between 0 and ${activePaper.maxMarks}.`,
+        );
+        return;
+      }
     }
 
     try {
@@ -126,13 +203,14 @@ export default function ExamMarksEntryScreen() {
           attendanceStatus: r.attendanceStatus,
           marksObtained:
             r.attendanceStatus === "PRESENT" ? r.marksObtained : null,
-          retestMarks: r.retestMarks ?? null,
+          retestMarks:
+            r.attendanceStatus === "ABSENT" ? r.retestMarks : null,
           remarks: r.remarks ?? null,
         })),
       });
       Alert.alert(
         "Marks Saved",
-        `${activePaper.subjectName} marks saved successfully.`,
+        `${activePaper.subjectName} attendance & marks saved successfully.`,
       );
       await refetch();
     } catch (err) {
@@ -295,13 +373,107 @@ export default function ExamMarksEntryScreen() {
                 </View>
 
                 {activePaper.topicLabel ? (
-                  <Text
-                    style={[styles.topicLabel, { color: theme.textMuted }]}
-                  >
+                  <Text style={[styles.topicLabel, { color: theme.textMuted }]}>
                     Syllabus: {activePaper.topicLabel}
                   </Text>
                 ) : null}
+
+                <View style={styles.summaryActions}>
+                  <Text
+                    style={[styles.miniStats, { color: theme.textSecondary }]}
+                  >
+                    {stats.present} Present · {stats.absent} Absent
+                  </Text>
+                  <Pressable
+                    onPress={() => setCopyModalOpen(true)}
+                    style={[
+                      styles.copyBtn,
+                      {
+                        backgroundColor: theme.brandSoft,
+                        borderColor: theme.brandBorder,
+                      },
+                    ]}
+                  >
+                    <Copy size={13} color={theme.brandDeep} />
+                    <Text
+                      style={[styles.copyBtnText, { color: theme.brandDeep }]}
+                    >
+                      Same As Attendance
+                    </Text>
+                  </Pressable>
+                </View>
               </View>
+
+              {/* Batch Filter Pills (when exam spans multiple batches) */}
+              {batchOptions.length > 1 ? (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.papersRow}
+                >
+                  <Pressable
+                    onPress={() => setBatchFilter("ALL")}
+                    style={[
+                      styles.paperChip,
+                      {
+                        backgroundColor:
+                          batchFilter === "ALL"
+                            ? theme.brandDeep
+                            : theme.surface,
+                        borderColor:
+                          batchFilter === "ALL"
+                            ? theme.brandDeep
+                            : theme.brandBorder,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.paperChipText,
+                        {
+                          color:
+                            batchFilter === "ALL"
+                              ? "#FFFFFF"
+                              : theme.textSecondary,
+                        },
+                      ]}
+                    >
+                      All Batches ({rows.length})
+                    </Text>
+                  </Pressable>
+                  {batchOptions.map((b) => {
+                    const active = batchFilter === b.id;
+                    return (
+                      <Pressable
+                        key={b.id}
+                        onPress={() => setBatchFilter(active ? "ALL" : b.id)}
+                        style={[
+                          styles.paperChip,
+                          {
+                            backgroundColor: active
+                              ? theme.brandDeep
+                              : theme.surface,
+                            borderColor: active
+                              ? theme.brandDeep
+                              : theme.brandBorder,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.paperChipText,
+                            {
+                              color: active ? "#FFFFFF" : theme.textSecondary,
+                            },
+                          ]}
+                        >
+                          {b.name}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              ) : null}
 
               {/* Search */}
               <View
@@ -317,7 +489,7 @@ export default function ExamMarksEntryScreen() {
                 <TextInput
                   value={search}
                   onChangeText={setSearch}
-                  placeholder="Search student by name or roll..."
+                  placeholder="Search student by name, roll, or GR no..."
                   placeholderTextColor={theme.textMuted}
                   style={[styles.searchInput, { color: theme.text }]}
                 />
@@ -331,10 +503,16 @@ export default function ExamMarksEntryScreen() {
               {/* Student Marks List */}
               {filteredRows.map((row) => {
                 const isPresent = row.attendanceStatus === "PRESENT";
+                const isAbsent = row.attendanceStatus === "ABSENT";
+                const isExempt = row.attendanceStatus === "EXEMPT";
                 const isPassing =
                   isPresent &&
                   row.marksObtained !== null &&
                   row.marksObtained >= activePaper.passingMarks;
+
+                const reasonPresets = isExempt
+                  ? EXEMPT_REASON_PRESETS
+                  : ABSENT_REASON_PRESETS;
 
                 return (
                   <View
@@ -343,7 +521,9 @@ export default function ExamMarksEntryScreen() {
                       styles.studentCard,
                       {
                         backgroundColor: theme.surface,
-                        borderColor: theme.brandBorder,
+                        borderColor: isAbsent
+                          ? "rgba(220, 38, 38, 0.28)"
+                          : theme.brandBorder,
                       },
                     ]}
                   >
@@ -361,6 +541,7 @@ export default function ExamMarksEntryScreen() {
                           ]}
                         >
                           {row.rollNo ? `Roll ${row.rollNo}` : "No Roll"}
+                          {row.grNo ? ` · GR ${row.grNo}` : ""}
                           {row.batchName ? ` · ${row.batchName}` : ""}
                         </Text>
                       </View>
@@ -413,10 +594,9 @@ export default function ExamMarksEntryScreen() {
                           style={[
                             styles.absentBadge,
                             {
-                              backgroundColor:
-                                row.attendanceStatus === "ABSENT"
-                                  ? theme.dangerBg
-                                  : theme.warningBg,
+                              backgroundColor: isAbsent
+                                ? theme.dangerBg
+                                : theme.warningBg,
                             },
                           ]}
                         >
@@ -424,14 +604,13 @@ export default function ExamMarksEntryScreen() {
                             style={[
                               styles.absentBadgeText,
                               {
-                                color:
-                                  row.attendanceStatus === "ABSENT"
-                                    ? theme.dangerText
-                                    : theme.warningText,
+                                color: isAbsent
+                                  ? theme.dangerText
+                                  : theme.warningText,
                               },
                             ]}
                           >
-                            {row.attendanceStatus}
+                            {isAbsent ? "ABSENT (AB)" : "EXEMPT (EX)"}
                           </Text>
                         </View>
                       )}
@@ -451,6 +630,12 @@ export default function ExamMarksEntryScreen() {
                                     opt.code === "PRESENT"
                                       ? row.marksObtained
                                       : null,
+                                  retestMarks:
+                                    opt.code === "ABSENT"
+                                      ? row.retestMarks
+                                      : null,
+                                  remarks:
+                                    opt.code === "PRESENT" ? null : row.remarks,
                                 })
                               }
                               style={[
@@ -493,7 +678,7 @@ export default function ExamMarksEntryScreen() {
                           />
                           <Text
                             style={{
-                              fontSize: 11,
+                              fontSize: 11.5,
                               fontWeight: "700",
                               color: isPassing
                                 ? theme.successText
@@ -504,10 +689,160 @@ export default function ExamMarksEntryScreen() {
                               (row.marksObtained / activePaper.maxMarks) * 100,
                             )}
                             %
+                            {row.ratingLabel ? ` · ${row.ratingLabel}` : ""}
                           </Text>
                         </View>
                       ) : null}
                     </View>
+
+                    {/* Absent / Exempt Reason + Optional Re-Test Marks */}
+                    {(isAbsent || isExempt) ? (
+                      <View
+                        style={[
+                          styles.reasonBox,
+                          {
+                            backgroundColor: isAbsent
+                              ? theme.dangerBg
+                              : theme.warningBg,
+                            borderColor: isAbsent
+                              ? "rgba(220, 38, 38, 0.22)"
+                              : "rgba(217, 119, 6, 0.25)",
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.reasonLabel,
+                            {
+                              color: isAbsent
+                                ? theme.dangerText
+                                : theme.warningText,
+                            },
+                          ]}
+                        >
+                          {isAbsent ? "Absent Reason" : "Exemption Reason"}
+                        </Text>
+
+                        <ScrollView
+                          horizontal
+                          showsHorizontalScrollIndicator={false}
+                          contentContainerStyle={styles.presetRow}
+                        >
+                          {reasonPresets.map((preset) => {
+                            const selected = row.remarks === preset;
+                            return (
+                              <Pressable
+                                key={preset}
+                                onPress={() =>
+                                  updateRow(row.enrollmentId, {
+                                    remarks: selected ? null : preset,
+                                  })
+                                }
+                                style={[
+                                  styles.presetChip,
+                                  {
+                                    backgroundColor: selected
+                                      ? isAbsent
+                                        ? theme.dangerText
+                                        : theme.warningText
+                                      : theme.surface,
+                                    borderColor: isAbsent
+                                      ? "rgba(220, 38, 38, 0.25)"
+                                      : "rgba(217, 119, 6, 0.25)",
+                                  },
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.presetChipText,
+                                    {
+                                      color: selected
+                                        ? "#FFFFFF"
+                                        : isAbsent
+                                          ? theme.dangerText
+                                          : theme.warningText,
+                                    },
+                                  ]}
+                                >
+                                  {preset}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                        </ScrollView>
+
+                        <TextInput
+                          value={row.remarks ?? ""}
+                          onChangeText={(txt) =>
+                            updateRow(row.enrollmentId, {
+                              remarks: txt.trim() ? txt : null,
+                            })
+                          }
+                          placeholder={
+                            isAbsent
+                              ? "Type absent reason (optional)..."
+                              : "Type exemption reason (optional)..."
+                          }
+                          placeholderTextColor={theme.textMuted}
+                          style={[
+                            styles.reasonInput,
+                            {
+                              backgroundColor: theme.surface,
+                              color: theme.text,
+                              borderColor: isAbsent
+                                ? "rgba(220, 38, 38, 0.25)"
+                                : "rgba(217, 119, 6, 0.25)",
+                            },
+                          ]}
+                        />
+
+                        {isAbsent ? (
+                          <View style={styles.retestRow}>
+                            <Text
+                              style={[
+                                styles.retestLabel,
+                                { color: theme.textSecondary },
+                              ]}
+                            >
+                              Re-test Marks (optional):
+                            </Text>
+                            <TextInput
+                              keyboardType="numeric"
+                              value={
+                                row.retestMarks !== null
+                                  ? String(row.retestMarks)
+                                  : ""
+                              }
+                              onChangeText={(txt) => {
+                                const cleaned = txt.replace(/[^0-9.]/g, "");
+                                const num =
+                                  cleaned === "" ? null : Number(cleaned);
+                                updateRow(row.enrollmentId, {
+                                  retestMarks:
+                                    num !== null && !Number.isNaN(num)
+                                      ? num
+                                      : null,
+                                });
+                              }}
+                              placeholder={`0–${activePaper.maxMarks}`}
+                              placeholderTextColor={theme.textMuted}
+                              style={[
+                                styles.retestInput,
+                                {
+                                  backgroundColor: theme.surface,
+                                  color: theme.text,
+                                  borderColor:
+                                    row.retestMarks !== null &&
+                                    row.retestMarks > activePaper.maxMarks
+                                      ? theme.dangerText
+                                      : theme.brandBorder,
+                                },
+                              ]}
+                            />
+                          </View>
+                        ) : null}
+                      </View>
+                    ) : null}
                   </View>
                 );
               })}
@@ -540,7 +875,8 @@ export default function ExamMarksEntryScreen() {
                       { color: theme.onBrandPrimary },
                     ]}
                   >
-                    Save {activePaper.subjectName} Marks
+                    Save {activePaper.subjectName} Marks ({stats.entered}/
+                    {stats.total})
                   </Text>
                 )}
               </Pressable>
@@ -548,6 +884,117 @@ export default function ExamMarksEntryScreen() {
           </>
         )}
       </SafeAreaView>
+
+      {/* Copy Test Attendance Modal */}
+      <Modal
+        visible={copyModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setCopyModalOpen(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View
+            style={[
+              styles.modalCard,
+              { backgroundColor: theme.surface, borderColor: theme.brandBorder },
+            ]}
+          >
+            <View style={styles.modalHeader}>
+              <Text style={[styles.modalTitle, { color: theme.text }]}>
+                Copy Attendance (Same As)
+              </Text>
+              <Pressable onPress={() => setCopyModalOpen(false)} hitSlop={8}>
+                <X size={20} color={theme.textMuted} />
+              </Pressable>
+            </View>
+            <Text style={[styles.modalSub, { color: theme.textSecondary }]}>
+              Copy Present / Absent / Exempt status from a submitted lecture or
+              sibling paper on {activePaper?.examDate}.
+            </Text>
+
+            {copySourcesQuery.isLoading ? (
+              <View style={{ paddingVertical: 20, alignItems: "center" }}>
+                <ActivityIndicator color={theme.brandPrimary} />
+              </View>
+            ) : (copySourcesQuery.data?.sources?.length ?? 0) === 0 ? (
+              <Text
+                style={[
+                  styles.modalSub,
+                  { color: theme.textMuted, paddingVertical: 14 },
+                ]}
+              >
+                No submitted lectures or tests found on {activePaper?.examDate}{" "}
+                to copy from.
+              </Text>
+            ) : (
+              <ScrollView style={{ maxHeight: 320 }}>
+                <View style={{ gap: 8, marginTop: 6 }}>
+                  {copySourcesQuery.data!.sources.map((src) => (
+                    <Pressable
+                      key={`${src.sourceType}:${src.sourceId}`}
+                      disabled={copyMutation.isPending}
+                      onPress={() =>
+                        handleCopyAttendance(src.sourceType, src.sourceId)
+                      }
+                      style={[
+                        styles.copyRow,
+                        {
+                          backgroundColor: theme.brandSoft,
+                          borderColor: theme.brandBorder,
+                        },
+                      ]}
+                    >
+                      <View style={{ flex: 1 }}>
+                        <Text
+                          style={[
+                            styles.copySubject,
+                            { color: theme.brandDeep },
+                          ]}
+                        >
+                          {src.label}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.copyMeta,
+                            { color: theme.textSecondary },
+                          ]}
+                        >
+                          {src.subLabel}
+                        </Text>
+                        <View style={styles.copyStatsRow}>
+                          {src.startTime ? (
+                            <View style={styles.copyTimeRow}>
+                              <Clock size={11} color={theme.textSecondary} />
+                              <Text
+                                style={[
+                                  styles.copyMeta,
+                                  { color: theme.textSecondary },
+                                ]}
+                              >
+                                {src.startTime}
+                              </Text>
+                            </View>
+                          ) : null}
+                          <Text
+                            style={[
+                              styles.copyMeta,
+                              { color: theme.successText, fontWeight: "700" },
+                            ]}
+                          >
+                            {src.presentCount}P · {src.absentCount}A ·{" "}
+                            {src.exemptCount}EX
+                          </Text>
+                        </View>
+                      </View>
+                      <Copy size={16} color={theme.brandDeep} />
+                    </Pressable>
+                  ))}
+                </View>
+              </ScrollView>
+            )}
+          </View>
+        </View>
+      </Modal>
     </LinearGradient>
   );
 }
@@ -601,7 +1048,7 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     borderWidth: 1,
     padding: 14,
-    gap: 6,
+    gap: 8,
   },
   summaryTop: {
     flexDirection: "row",
@@ -620,6 +1067,23 @@ const styles = StyleSheet.create({
   },
   progressText: { fontSize: 12.5, fontWeight: "800" },
   topicLabel: { fontSize: 11.5, fontWeight: "500" },
+  summaryActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingTop: 4,
+  },
+  miniStats: { fontSize: 12, fontWeight: "600" },
+  copyBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  copyBtnText: { fontSize: 12, fontWeight: "700" },
   searchBox: {
     flexDirection: "row",
     alignItems: "center",
@@ -663,7 +1127,7 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
     borderRadius: 10,
   },
-  absentBadgeText: { fontSize: 11.5, fontWeight: "800" },
+  absentBadgeText: { fontSize: 11, fontWeight: "800" },
   bottomRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -681,6 +1145,44 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 4,
   },
+  reasonBox: {
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 10,
+    gap: 8,
+  },
+  reasonLabel: { fontSize: 12, fontWeight: "700" },
+  presetRow: { gap: 6 },
+  presetChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  presetChipText: { fontSize: 11.5, fontWeight: "700" },
+  reasonInput: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    height: 38,
+    fontSize: 13,
+  },
+  retestRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  retestLabel: { fontSize: 12, fontWeight: "700" },
+  retestInput: {
+    width: 84,
+    height: 36,
+    borderRadius: 10,
+    borderWidth: 1,
+    textAlign: "center",
+    fontSize: 13.5,
+    fontWeight: "700",
+  },
   footer: {
     paddingHorizontal: 16,
     paddingTop: 10,
@@ -694,4 +1196,40 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   saveBtnText: { fontSize: 14.5, fontWeight: "800" },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(15, 23, 42, 0.45)",
+    justifyContent: "center",
+    padding: 20,
+  },
+  modalCard: {
+    borderRadius: 24,
+    borderWidth: 1,
+    padding: 18,
+    gap: 8,
+  },
+  modalHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  modalTitle: { fontSize: 16, fontWeight: "800" },
+  modalSub: { fontSize: 12.5, lineHeight: 18 },
+  copyRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 12,
+  },
+  copySubject: { fontSize: 13.5, fontWeight: "700" },
+  copyStatsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    marginTop: 3,
+  },
+  copyTimeRow: { flexDirection: "row", alignItems: "center", gap: 4 },
+  copyMeta: { fontSize: 11.5 },
 });

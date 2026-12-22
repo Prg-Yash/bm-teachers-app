@@ -171,6 +171,18 @@ export interface ClassPadStudentRow {
   quizAttendance: "PRESENT" | "ABSENT" | "EXEMPT" | null;
 }
 
+export interface DueHomeworkReminder {
+  sessionId: string;
+  sessionDate: string;
+  subjectName?: string;
+  homeworkTitle: string;
+  homeworkDueDate: string | null;
+  isDueTodayOrOverdue: boolean;
+  completedCount: number;
+  pendingCount: number;
+  totalCount: number;
+}
+
 export interface ClassPadDetailResponse {
   session: {
     sessionId: string;
@@ -217,11 +229,15 @@ export interface ClassPadDetailResponse {
     submittedAt: string | null;
   };
   students: ClassPadStudentRow[];
+  dueHomeworkReminders?: DueHomeworkReminder[];
   subjectTopics: Array<{
     id: string;
     chapterNo: string | null;
     name: string;
+    plannedLectures: number;
+    actualLectures: number;
     progressStatus: string;
+    targetCycleName?: string | null;
     subTopics: Array<{ id: string; name: string }>;
   }>;
   disciplineOptions: string[];
@@ -273,6 +289,39 @@ export interface ExamPaperStudentMarkRow {
 export interface TeacherExamDetailResponse {
   exam: TeacherExamSchedule;
   marksByPaper: Record<string, ExamPaperStudentMarkRow[]>;
+}
+
+export interface ExamAttendanceCopySource {
+  sourceType: "SESSION" | "PAPER";
+  sourceId: string;
+  label: string;
+  subLabel: string;
+  startTime: string | null;
+  endTime: string | null;
+  presentCount: number;
+  absentCount: number;
+  exemptCount: number;
+  totalCount: number;
+}
+
+export interface BatchSyllabusTopicItem {
+  topicId: string;
+  subjectId: string;
+  subjectName: string;
+  chapterNo: string | null;
+  topicName: string;
+  plannedLectures: number;
+  plannedHours: number;
+  actualLectures: number;
+  status: "NOT_STARTED" | "IN_PROGRESS" | "COMPLETED";
+  lastTaughtDate: string | null;
+  targetCycleName: string | null;
+}
+
+export interface TeacherBatchSyllabusResponse {
+  branchId: string;
+  boardId: string;
+  syllabusTopics: BatchSyllabusTopicItem[];
 }
 
 export interface InchargeStudentsResponse {

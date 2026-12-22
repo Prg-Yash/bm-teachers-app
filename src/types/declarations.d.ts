@@ -15,6 +15,7 @@ declare module "lucide-react-native" {
   export const ArrowRight: LucideIcon;
   export const Award: LucideIcon;
   export const Bell: LucideIcon;
+  export const BookCheck: LucideIcon;
   export const BookOpen: LucideIcon;
   export const Building2: LucideIcon;
   export const Calendar: LucideIcon;
@@ -22,10 +23,13 @@ declare module "lucide-react-native" {
   export const Check: LucideIcon;
   export const CheckCheck: LucideIcon;
   export const CheckCircle2: LucideIcon;
+  export const CheckSquare: LucideIcon;
   export const ChevronDown: LucideIcon;
   export const ChevronLeft: LucideIcon;
   export const ChevronRight: LucideIcon;
+  export const ChevronUp: LucideIcon;
   export const ClipboardCheck: LucideIcon;
+  export const ClipboardList: LucideIcon;
   export const Clock: LucideIcon;
   export const Copy: LucideIcon;
   export const GraduationCap: LucideIcon;
@@ -36,6 +40,7 @@ declare module "lucide-react-native" {
   export const LogOut: LucideIcon;
   export const Mail: LucideIcon;
   export const MapPin: LucideIcon;
+  export const MessageCircle: LucideIcon;
   export const Phone: LucideIcon;
   export const RefreshCw: LucideIcon;
   export const Search: LucideIcon;

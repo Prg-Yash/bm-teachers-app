@@ -3,6 +3,7 @@ import { router } from "expo-router";
 import {
   AlertCircle,
   ArrowRight,
+  BookOpen,
   ClipboardCheck,
   Clock,
   MapPin,
@@ -186,6 +187,38 @@ export default function TeacherHomeScreen() {
             </Text>
           </Pressable>
         </View>
+
+        {/* Syllabus & Portion Progress */}
+        <Pressable
+          onPress={() => router.push("/(app)/syllabus" as never)}
+          style={[
+            styles.syllabusBanner,
+            {
+              backgroundColor: theme.surfaceTranslucent,
+              borderColor: theme.brandBorder,
+            },
+          ]}
+        >
+          <View
+            style={[
+              styles.syllabusIconWrap,
+              { backgroundColor: theme.brandSoft },
+            ]}
+          >
+            <BookOpen size={18} color={theme.brandPrimary} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.syllabusTitle, { color: theme.text }]}>
+              Syllabus &amp; Portion Progress
+            </Text>
+            <Text
+              style={[styles.syllabusSub, { color: theme.textSecondary }]}
+            >
+              Track &amp; bulk-update chapter completion by batch
+            </Text>
+          </View>
+          <ArrowRight size={16} color={theme.brandPrimary} />
+        </Pressable>
 
         {/* Today's Lectures */}
         <View style={styles.sectionHeader}>
@@ -423,6 +456,24 @@ const styles = StyleSheet.create({
   statMicro: { fontSize: 12, fontWeight: "600" },
   statNum: { fontSize: 28, fontWeight: "800", marginTop: 2 },
   statHint: { fontSize: 11, fontWeight: "500" },
+  syllabusBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    borderRadius: 18,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  syllabusIconWrap: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  syllabusTitle: { fontSize: 14, fontWeight: "800" },
+  syllabusSub: { fontSize: 11, fontWeight: "500", marginTop: 1 },
   sectionHeader: {
     flexDirection: "row",
     alignItems: "center",

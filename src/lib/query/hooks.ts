@@ -3,7 +3,9 @@ import { teacherApiFetch } from "@/lib/api/client";
 import { useTeacherAuthStore } from "@/store/authStore";
 import type {
   ClassPadDetailResponse,
+  ExamAttendanceCopySource,
   InchargeStudentsResponse,
+  TeacherBatchSyllabusResponse,
   TeacherDashboardResponse,
   TeacherExamDetailResponse,
   TeacherExamSchedule,
@@ -201,6 +203,144 @@ export function useMarkTeacherNotificationRead() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["teacher", "notifications"] });
       qc.invalidateQueries({ queryKey: ["teacher", "dashboard"] });
+    },
+  });
+}
+
+export function useSaveLectureHomework() {
+  const { brandId } = useBrandScope();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: {
+      sessionId: string;
+      taughtSubTopicIds?: string[];
+      homeworkTitle: string | null;
+      homeworkDueDate: string | null;
+      records: Array<{
+        enrollmentId: string;
+        homeworkStatus: "COMPLETE" | "INCOMPLETE" | "PENDING" | "NA";
+        homeworkRemark?: string | null;
+      }>;
+    }) =>
+      teacherApiFetch(
+        `/api/teacher/v1/brands/${brandId}/class-pad/homework`,
+        {
+          method: "PUT",
+          body: JSON.stringify(payload),
+        },
+      ),
+    onSuccess: (_data, vars) => {
+      qc.invalidateQueries({
+        queryKey: ["teacher", "class-pad", brandId, vars.sessionId],
+      });
+      qc.invalidateQueries({ queryKey: ["teacher", "class-pad", brandId] });
+      qc.invalidateQueries({ queryKey: ["teacher", "dashboard", brandId] });
+    },
+  });
+}
+
+export function useExamCopyAttendanceSources(
+  examId: string,
+  paperId: string,
+  enabled: boolean,
+) {
+  const { brandId } = useBrandScope();
+  return useQuery({
+    queryKey: ["teacher", "exam-copy-sources", brandId, examId, paperId],
+    enabled: Boolean(brandId && examId && paperId && enabled),
+    queryFn: () =>
+      teacherApiFetch<{ sources: ExamAttendanceCopySource[] }>(
+        `/api/teacher/v1/brands/${brandId}/exams/${examId}/copy-attendance?paperId=${encodeURIComponent(paperId)}`,
+      ),
+  });
+}
+
+export function useCopyExamPaperAttendance(examId: string) {
+  const { brandId } = useBrandScope();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: {
+      paperId: string;
+      sourceType: "SESSION" | "PAPER";
+      sourceId: string;
+    }) =>
+      teacherApiFetch<{
+        saved: boolean;
+        presentCount: number;
+        absentCount: number;
+        exemptCount: number;
+        totalCount: number;
+      }>(
+        `/api/teacher/v1/brands/${brandId}/exams/${examId}/copy-attendance`,
+        {
+          method: "POST",
+          body: JSON.stringify(payload),
+        },
+      ),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["teacher", "exam-detail", brandId, examId] });
+      qc.invalidateQueries({ queryKey: ["teacher", "exams", brandId] });
+      qc.invalidateQueries({ queryKey: ["teacher", "dashboard", brandId] });
+    },
+  });
+}
+
+export function useBatchSyllabusProgress(params: {
+  standardId?: string;
+  batchId?: string;
+  branchId?: string;
+}) {
+  const { brandId, academicYearId } = useBrandScope();
+  const qs = new URLSearchParams({
+    academicYearId: academicYearId || "",
+    standardId: params.standardId || "",
+    batchId: params.batchId || "",
+  });
+  if (params.branchId) qs.set("branchId", params.branchId);
+
+  return useQuery({
+    queryKey: [
+      "teacher",
+      "syllabus",
+      brandId,
+      academicYearId,
+      params.standardId ?? "",
+      params.batchId ?? "",
+      params.branchId ?? "",
+    ],
+    enabled: Boolean(
+      brandId && academicYearId && params.standardId && params.batchId,
+    ),
+    queryFn: () =>
+      teacherApiFetch<TeacherBatchSyllabusResponse>(
+        `/api/teacher/v1/brands/${brandId}/syllabus?${qs.toString()}`,
+      ),
+  });
+}
+
+export function useUpdateBatchTopicProgress() {
+  const { brandId, academicYearId } = useBrandScope();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: {
+      branchId: string;
+      batchId: string;
+      topicIds: string[];
+      status: "NOT_STARTED" | "IN_PROGRESS" | "COMPLETED";
+    }) =>
+      teacherApiFetch(`/api/teacher/v1/brands/${brandId}/syllabus`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          branchId: payload.branchId,
+          academicYearId: academicYearId!,
+          batchId: payload.batchId,
+          topicIds: payload.topicIds,
+          status: payload.status,
+        }),
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["teacher", "syllabus", brandId] });
+      qc.invalidateQueries({ queryKey: ["teacher", "class-pad", brandId] });
     },
   });
 }
