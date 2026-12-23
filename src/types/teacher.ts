@@ -85,6 +85,13 @@ export interface ClassPadDayTest {
 
 export interface TeacherDashboardResponse {
   today: string;
+  brand?: {
+    brandId: string;
+    name: string;
+    code: string;
+    logoUrl: string | null;
+    primaryColor: string;
+  } | null;
   activeCycle: TeacherActiveCycle | null;
   activeCycles?: TeacherActiveCycle[];
   todaySessions: ClassPadDaySession[];

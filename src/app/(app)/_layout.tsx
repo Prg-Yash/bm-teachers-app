@@ -1,8 +1,8 @@
 import * as Device from "expo-device";
 import * as Notifications from "expo-notifications";
 import { Redirect, router, Stack } from "expo-router";
-import React, { useEffect } from "react";
-import { Platform } from "react-native";
+import React, { useEffect, useRef } from "react";
+import { AppState, Platform } from "react-native";
 import { teacherApiFetch } from "@/lib/api/client";
 import { useTeacherAuthStore } from "@/store/authStore";
 
@@ -19,6 +19,22 @@ Notifications.setNotificationHandler({
 export default function AppLayout() {
   const isAuthenticated = useTeacherAuthStore((s) => s.isAuthenticated);
   const switchBrand = useTeacherAuthStore((s) => s.switchBrand);
+  const refreshBootstrap = useTeacherAuthStore((s) => s.refreshBootstrap);
+  const lastSyncRef = useRef<number>(Date.now());
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const appSub = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "active") {
+        const now = Date.now();
+        if (now - lastSyncRef.current > 30 * 1000) {
+          lastSyncRef.current = now;
+          void refreshBootstrap().catch(() => {});
+        }
+      }
+    });
+    return () => appSub.remove();
+  }, [isAuthenticated, refreshBootstrap]);
 
   useEffect(() => {
     if (!isAuthenticated) return;

@@ -25,10 +25,15 @@ export function useTeacherDashboard() {
     queryKey: ["teacher", "dashboard", brandId, academicYearId],
     enabled: Boolean(brandId && academicYearId),
     staleTime: 60 * 1000,
-    queryFn: () =>
-      teacherApiFetch<TeacherDashboardResponse>(
+    queryFn: async () => {
+      const res = await teacherApiFetch<TeacherDashboardResponse>(
         `/api/teacher/v1/brands/${brandId}/dashboard?academicYearId=${encodeURIComponent(academicYearId!)}`,
-      ),
+      );
+      if (res.brand) {
+        useTeacherAuthStore.getState().syncBrandTheme(res.brand);
+      }
+      return res;
+    },
   });
 }
 

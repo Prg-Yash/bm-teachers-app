@@ -33,6 +33,14 @@ interface TeacherAuthState {
   hydrate: () => Promise<void>;
   markOnboardingSeen: () => Promise<void>;
   applyAuthResponse: (res: TeacherAuthResponse) => Promise<void>;
+  refreshBootstrap: () => Promise<void>;
+  syncBrandTheme: (brand: {
+    brandId: string;
+    name: string;
+    code: string;
+    logoUrl: string | null;
+    primaryColor: string;
+  }) => void;
   switchBrand: (brandId: string) => Promise<void>;
   setAcademicYearId: (yearId: string | null) => void;
   logout: (expoPushToken?: string) => Promise<void>;
@@ -136,6 +144,44 @@ export const useTeacherAuthStore = create<TeacherAuthState>((set, get) => ({
       activeBrandId: brandId,
       selectedAcademicYearId: pickDefaultAcademicYear(target),
     });
+  },
+
+  refreshBootstrap: async () => {
+    const data = await teacherApiFetch<{
+      user: TeacherUserInfo;
+      brands: TeacherBrandSummary[];
+    }>("/api/teacher/v1/me");
+    const curBrandId = get().activeBrandId;
+    const activeBrand =
+      data.brands.find((b) => b.brandId === curBrandId) ??
+      data.brands[0] ??
+      null;
+    set({
+      user: data.user,
+      brands: data.brands,
+      activeBrandId: activeBrand?.brandId ?? null,
+    });
+  },
+
+  syncBrandTheme: (brand) => {
+    const currentBrands = get().brands;
+    let changed = false;
+    const nextBrands = currentBrands.map((b) => {
+      if (b.brandId !== brand.brandId) return b;
+      if (
+        b.primaryColor === brand.primaryColor &&
+        b.logoUrl === brand.logoUrl &&
+        b.name === brand.name &&
+        b.code === brand.code
+      ) {
+        return b;
+      }
+      changed = true;
+      return { ...b, ...brand };
+    });
+    if (changed) {
+      set({ brands: nextBrands });
+    }
   },
 
   setAcademicYearId: (yearId: string | null) => {
