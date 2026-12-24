@@ -76,8 +76,12 @@ export default function TeacherTestsScreen() {
 
       const allEntered =
         ex.papers.length > 0 && ex.papers.every((p) => p.enteredCount > 0);
-      if (statusFilter === "PENDING" && allEntered) return false;
-      if (statusFilter === "ENTERED" && !allEntered) return false;
+      if (statusFilter === "PENDING" && (ex.isPublished || allEntered)) {
+        return false;
+      }
+      if (statusFilter === "ENTERED" && (ex.isPublished || !allEntered)) {
+        return false;
+      }
       if (statusFilter === "PUBLISHED" && !ex.isPublished) return false;
 
       if (!q) return true;
